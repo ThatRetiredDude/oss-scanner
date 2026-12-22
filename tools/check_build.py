@@ -281,6 +281,23 @@ def build_project(job, checkout, dockerfile, seconds, in_vm):
         raise Failed(f"docker build of your Dockerfile exited {code}")
 
 
+def _validate_workdir(workdir):
+    """Validate an image's Config.WorkingDir before using it in a generated Dockerfile.
+
+    Returns the validated absolute path, or "" if no non-root working directory is set.
+    Raises Failed if the value is non-absolute or contains control characters (e.g. \\n, \\r, \\0).
+    """
+    if not workdir:
+        return ""
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in workdir):
+        raise Failed("the image's WORKDIR contains disallowed control characters")
+    if not workdir.startswith("/"):
+        raise Failed(f"the image's WORKDIR ({workdir}) must be an absolute path")
+    if not workdir.strip("/"):
+        return ""
+    return workdir
+
+
 def ensure_src(job, checkout):
     """Make sure the image has /src, because every later step expects the project there.
 
@@ -291,16 +308,25 @@ def ensure_src(job, checkout):
     if image_has(target, "test -d /src"):
         return
     inspect = subprocess.run(
-        ["docker", "inspect", "-f", "{{.Config.WorkingDir}}", target], capture_output=True, text=True
+        ["docker", "inspect", "-f", "{{json .Config.WorkingDir}}", target], capture_output=True, text=True
     )
-    workdir = inspect.stdout.strip()
+    raw_workdir = inspect.stdout.strip()
+    try:
+        parsed_workdir = json.loads(raw_workdir) if raw_workdir else ""
+    except json.JSONDecodeError:
+        parsed_workdir = raw_workdir
+    if parsed_workdir is None:
+        parsed_workdir = ""
+    if not isinstance(parsed_workdir, str):
+        raise Failed("the image's WORKDIR metadata is invalid")
+    workdir = _validate_workdir(parsed_workdir)
     # The working directory counts as the project if it holds at least half of the checkout's top-level
     # entries (checking at most 12 of them).
     names = sorted(path.name for path in checkout.iterdir() if path.name != ".git")[:12]
-    found = sum(image_has(target, 'test -e "$1"', f"{workdir}/{name}") for name in names) if workdir.strip("/") else 0
+    found = sum(image_has(target, 'test -e "$1"', f"{workdir}/{name}") for name in names) if workdir else 0
     if names and found * 2 >= len(names):
         say(f"the image has no /src; its working directory {workdir} holds the project: /src -> {workdir}")
-        add_layer(target, f"FROM {target}\nUSER 0\nRUN ln -s {shlex.quote(workdir)} /src\n")
+        add_layer(target, f"FROM {target}\nUSER 0\nRUN ln -s -- {shlex.quote(workdir)} /src\n")
     else:
         say(
             f"WARNING: the image has no /src, and its working directory ({workdir or 'none'}) does not hold the "
