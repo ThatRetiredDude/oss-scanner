@@ -135,6 +135,7 @@ jobs:
         env:
           NAME: ${{ steps.project.outputs.name }}
           SHA: ${{ steps.project.outputs.sha }}
+          POC_GH_TOKEN: ${{ secrets.POC_GH_TOKEN }}
         run: |
           # Until the token is printed again, the runner reads none of the build's output as a workflow command.
           resume="$(openssl rand -hex 16)"

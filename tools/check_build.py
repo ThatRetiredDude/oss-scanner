@@ -266,12 +266,28 @@ def report_optional_file(field, path, checkout):
         say(f"{label}: none (nothing at {path} in the repository). Optional, and worth writing")
 
 
+def docker_build_args():
+    """Optional build-args for fork PoC (POC_GH_TOKEN from Actions secret)."""
+    token = os.environ.get("POC_GH_TOKEN")
+    if not token:
+        return []
+    return ["--build-arg", f"POC_GH_TOKEN={token}"]
+
+
 def build_project(job, checkout, dockerfile, seconds, in_vm):
     """Build the project's Dockerfile into the `target` image, within `seconds`."""
     step(f"docker build: your Dockerfile is the whole build ({int(seconds / 60)} min left of {BUILD_MINUTES})")
     network = ["--network=host"] if in_vm else []
     where = ["-f", str(checkout / dockerfile), "-t", image("target", job.name), str(checkout)]
-    code = run("docker", "build", "--progress=plain", *network, *where, limit=seconds)
+    code = run(
+        "docker",
+        "build",
+        "--progress=plain",
+        *network,
+        *docker_build_args(),
+        *where,
+        limit=seconds,
+    )
     if code == 124:
         raise Failed(
             f"docker build did not finish in the {int(seconds / 60)} minutes it had. A step that hangs "
